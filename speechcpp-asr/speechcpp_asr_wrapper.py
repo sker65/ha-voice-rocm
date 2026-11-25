@@ -18,7 +18,7 @@ import httpx
 from wyoming.info import AsrModel, AsrProgram, Attribution, Info
 from wyoming.server import AsyncServer
 
-from speculate import Registry, load_silero, serve_side_channel
+from speculate import Registry, SmartTurn, load_silero, serve_side_channel
 from speechcpp_asr_handler import QWEN_ASR_LANGUAGES, SpeechCppAsrEventHandler
 
 _LOGGER = logging.getLogger(__name__)
@@ -65,6 +65,9 @@ async def main() -> None:
                         default=os.environ.get("ASR_SPECULATE", "0") == "1")
     parser.add_argument("--vad-model", default=os.environ.get("ASR_VAD_MODEL",
                         os.path.join(os.path.dirname(os.path.abspath(__file__)), "silero_vad.onnx")))
+    # Smart Turn v3.2 an jeder Pause (CPU, ~60 ms): complete in den Events; 0 = aus
+    parser.add_argument("--smart-turn", action="store_true",
+                        default=os.environ.get("ASR_SMART_TURN", "1") == "1")
     parser.add_argument("--pause-ms", type=int, default=int(os.environ.get("ASR_PAUSE_MS") or 200))
     # Side-Channel: Zustand der Turns als JSON (GET /api/now, /api/turns); leer = aus
     parser.add_argument("--side-channel", default=os.environ.get("ASR_SIDE_CHANNEL", ""),
@@ -78,6 +81,9 @@ async def main() -> None:
 
     client = httpx.AsyncClient(timeout=httpx.Timeout(args.api_timeout, connect=5.0))
     vad_session = load_silero(args.vad_model) if args.speculate else None
+    here = os.path.dirname(os.path.abspath(__file__))
+    smart = (SmartTurn(os.path.join(here, "smart-turn-v3.2-cpu.onnx"), os.path.join(here, "whisper_mel_80x201.npy"))
+             if args.speculate and args.smart_turn else None)
     registry = Registry() if (args.speculate or args.side_channel) else None
     if args.side_channel:
         host, _, port = args.side_channel.rpartition(":")
@@ -95,12 +101,14 @@ async def main() -> None:
         vad_session=vad_session,
         registry=registry,
         pause_ms=args.pause_ms,
+        smart=smart,
     )
     if args.save_dir:
         os.makedirs(args.save_dir, exist_ok=True)
         _LOGGER.warning("Speichert jede Äußerung als WAV in %s, höchstens %.0f MB", args.save_dir, args.save_max_mb)
     server = AsyncServer.from_uri(args.uri)
-    _LOGGER.info("Spekulation %s (Pause %d ms)", "an" if args.speculate else "aus", args.pause_ms)
+    _LOGGER.info("Spekulation %s (Pause %d ms), Smart Turn %s", "an" if args.speculate else "aus",
+                 args.pause_ms, "an" if smart else "aus")
     _LOGGER.info("Listening on %s, speech.cpp at %s, language %s%s", args.uri, args.api_url,
                  args.language or "auto", " (or the request's)" if args.use_request_language else "")
     await server.run(handler)

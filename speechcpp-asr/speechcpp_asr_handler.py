@@ -17,7 +17,7 @@ from wyoming.event import Event
 from wyoming.info import Describe, Info
 from wyoming.server import AsyncEventHandler
 
-from speculate import Registry, Speculator
+from speculate import Registry, SmartTurn, Speculator
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -44,6 +44,7 @@ class SpeechCppAsrEventHandler(AsyncEventHandler):
         vad_session=None,
         registry: Optional[Registry] = None,
         pause_ms: int = 200,
+        smart: Optional[SmartTurn] = None,
     ) -> None:
         super().__init__(reader, writer)
         self.wyoming_info = wyoming_info
@@ -58,6 +59,7 @@ class SpeechCppAsrEventHandler(AsyncEventHandler):
         self.vad_session = vad_session
         self.registry = registry
         self.pause_ms = pause_ms
+        self.smart = smart
         self.spec: Optional[Speculator] = None
         self.turn = None
 
@@ -113,6 +115,9 @@ class SpeechCppAsrEventHandler(AsyncEventHandler):
             if self.turn is not None:
                 self.turn.ended, self.turn.transcript = time.time(), text
                 self.turn.source, self.turn.stop_to_text_s = source, waited
+                self.registry.emit("turn.final", self.turn, text=text, source=source,
+                                   rev=self.turn.reading_rev if source == "speculative" else None,
+                                   stop_to_text_s=round(waited, 3))
             self.spec, self.turn = None, None
             if self.save_dir and self.audio:
                 self._save(text)
@@ -131,7 +136,8 @@ class SpeechCppAsrEventHandler(AsyncEventHandler):
         if self.registry is not None:
             self.turn = self.registry.new()
         if self.vad_session is not None:
-            self.spec = Speculator(self.vad_session, self._transcribe, self.turn, pause_ms=self.pause_ms)
+            self.spec = Speculator(self.vad_session, self._transcribe, self.turn, self.registry,
+                                   smart=self.smart, pause_ms=self.pause_ms)
 
     async def disconnect(self) -> None:
         if self.spec is not None:

@@ -20,6 +20,7 @@
 # Audio schon gelesen, und kommt danach keine Sprache mehr, ist der Text bei AudioStop sofort da statt nach
 # der Erkennung (gemessen mit ha-voice-rocm/turnbench). Der Side-Channel zeigt den Turn, der läuft:
 #   curl http://<host>:10312/api/now      (und /api/turns für die letzten 20)
+#   curl -N http://<host>:10312/api/events  (Server-Sent Events; Schnittstelle: docs/side-channel.md)
 #
 # Nur für Tests: ASR_SAVE_DIR=/recordings in .env legt jede Äußerung als WAV mit
 # Transkript (transcripts.tsv) in ./speechcpp-asr-recordings ab, höchstens
@@ -83,6 +84,8 @@ services:
       # Text in der Stille vorlesen (1 = an); Pause, nach der gelesen wird
       ASR_SPECULATE: ${ASR_SPECULATE:-0}
       ASR_PAUSE_MS: ${ASR_PAUSE_MS:-200}
+      # Smart Turn v3.2 an jeder Pause (complete in den Events); 0 = aus
+      ASR_SMART_TURN: ${ASR_SMART_TURN:-1}
       # Side-Channel: Zustand der Turns als JSON
       ASR_SIDE_CHANNEL: 0.0.0.0:10312
     # Eigene UID, damit die Aufnahmen dem Benutzer gehören und nicht root
