@@ -29,7 +29,7 @@ Wyoming protocol speech services (STT + TTS) for Home Assistant, targeting AMD G
 | kokoro | TTS | 10203 | No (API proxy) | Proxies to Kokoro-FastAPI |
 | phonon-tts | TTS | 10206 (+8881 HTTP) | No (CPU, Rust) | Upstream image, native Wyoming + OpenAI API |
 | speechcpp | TTS | 10208 (+8093 HTTP) | Yes (Vulkan, speech.cpp) | Qwen3-TTS 1.7B, style tags + time-of-day style, `docker-compose.speechcpp.yml` |
-| speechcpp-asr | STT | 10309 (+8094 HTTP) | Yes (Vulkan, speech.cpp) | Qwen3-ASR 1.7B, test only, language auto-detected, `docker-compose.speechcpp-asr.yml` |
+| speechcpp-asr | STT | 10309 (+8094 HTTP, 10312 side channel) | Yes (Vulkan, speech.cpp) | Qwen3-ASR 1.7B, test only, language auto-detected, `ASR_SPECULATE=1` reads in the silence (Silero), `docker-compose.speechcpp-asr.yml` |
 | parakeet | STT | 10303 | Yes (PyTorch) | NeMo parakeet-tdt-0.6b-v3 |
 | piper | TTS | — | — | Deprecated, commented out |
 
@@ -50,4 +50,5 @@ Wyoming protocol speech services (STT + TTS) for Home Assistant, targeting AMD G
 - Logs: `docker compose logs -f <service-name>`
 - The compose file runs services on a remote Docker host — images build and run there, not locally
 - Model weights are persisted in `./data`, `./<service>-data` volume mounts
+- `turnbench/` measures endpointing, turn prediction and speculative STT on real recordings (see its README)
 - No tests, no CI, no linting configured — this is an experimental/hobbyist project
