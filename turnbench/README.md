@@ -45,3 +45,23 @@ Ein Datensatz ist ein Verzeichnis mit WAVs und `transcripts.tsv` (Shim), `manife
   Ende (7 davon Ziffernfolgen wie Telefonnummern).
 - Text-Richter (Qwen3-30B-A3B): 160 ms je Aufruf, Ende 192/241, 11 von 18 Denkpausen falsch.
 - 46 Aufnahmen ohne Sprache laut Silero (meist leeres Transkript, aber auch 3 echte leise Anfragen).
+
+## Synthetische Denkpausen (25.11.2026, `turnbench synth`, 56 Sätze)
+
+Qwen3-TTS (ono_anna, ryan) spricht jeden Satz am Stück; an der Wortgrenze (Parakeet TDT v3, `--timestamps`)
+wird eine Pause von 0,5–1,2 s eingesetzt. 32 Sätze mit Denkpause, 8 mit zwei Sätzen, 16 ohne Pause.
+
+| Strategie | Wartezeit p50 | verfrüht |
+|---|---|---|
+| Stille 700 ms | 0,70 s | 23 |
+| Stille 1000 ms | 1,00 s | 8 |
+| Stille 1250 ms (HA relaxed) | 1,25 s | 1 |
+| adaptiv: Smart Turn fertig 0,8 s, sonst 2,0 s | 0,80 s | 10 |
+| Smart Turn ≥0,9, sonst 1,5 s | 1,50 s | 7 |
+
+- Smart Turn erkennt das Ende der synthetischen Stimmen schlecht (31/56; echt 217/241): Für Smart Turn sind diese
+  Sätze nur ein Anhaltspunkt.
+- Der Text-Richter hält 18 von 35 Denkpausen für fertig: Qwen3-ASR setzt an der Pause einen Punkt
+  („Stell einen Timer auf.“). Ohne Satzzeichen am Ende wird das besser (26/35 unfertig), aber echte Enden fallen
+  von 192/239 auf 119/239: kein Gewinn.
+- Die Lesung 200 ms nach dem letzten Wort war in 53/56 der Endtext.

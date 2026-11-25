@@ -4,6 +4,7 @@
   turnbench report runs/x.jsonl                            Tabelle der Strategien
   turnbench realtime DIR                                   speech.cpp /v1/realtime in Echtzeit messen
   turnbench wyoming DIR URI...                             Wyoming-STT wie HA, AudioStop → Transcript
+  turnbench synth [--out data/synthetic]                   synthetische Sätze mit Denkpausen
   turnbench fetch --ha URL --node NAME                     Turn-Aufnahmen eines techo5-Satelliten holen
 """
 
@@ -51,6 +52,10 @@ def main(argv=None):
     w.add_argument("--seed", type=int, default=1)
     w.add_argument("--speed", type=float, default=1.0)
     w.add_argument("--out", type=Path)
+
+    sy = sub.add_parser("synth", help="synthetische Anfragen mit Denkpausen (Qwen3-TTS + Parakeet)")
+    sy.add_argument("--out", type=Path, default=Path("data/synthetic"))
+    sy.add_argument("--tts-url", default="http://127.0.0.1:8093/v1")
 
     f = sub.add_parser("fetch", help="Turn-Aufnahmen eines techo5-Satelliten über HA holen")
     f.add_argument("--ha", required=True, help="z. B. http://homeassistant.local:8123")
@@ -101,6 +106,10 @@ def main(argv=None):
         out = args.out or Path("runs") / f"wyoming-{stamp}.jsonl"
         out.parent.mkdir(parents=True, exist_ok=True)
         run_wyoming(items, args.uris, out, speed=args.speed)
+    elif args.cmd == "synth":
+        from .synth import build
+
+        build(args.out, args.tts_url)
     elif args.cmd == "fetch":
         from .fetch import fetch
 

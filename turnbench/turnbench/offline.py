@@ -122,9 +122,21 @@ def read_results(path: Path) -> list[FileResult]:
 
 # --- Strategien -------------------------------------------------------------------------------------
 
-def endpoint(r: FileResult, kind: str, th: float = 0.5, fallback: float = 1.5, silence: float = 0.7):
-    """Gibt (Zeitpunkt des Endpoints, verfrüht?, Text zum Endpoint) zurück. None = HA hätte beendet."""
+def endpoint(r: FileResult, kind: str, th: float = 0.5, fallback: float = 1.5, silence: float = 0.7,
+             done: float = 0.8, incomplete: float = 2.0):
+    """Gibt (Zeitpunkt des Endpoints, verfrüht?) zurück. None = HA hätte beendet.
+
+    adaptive: wie huggingface/speech-to-speech; Smart Turn beendet nicht, es wählt die Stille, die abgewartet
+    wird: done, wenn es die Äußerung für fertig hält, sonst incomplete.
+    """
     for c in r.candidates:
+        if kind == "adaptive":
+            wait = done if c.smart >= th else incomplete
+            if np.isnan(c.smart):  # Pause unter 200 ms: Smart Turn lief nicht
+                continue
+            if c.gap >= wait:
+                return c.t + wait, not c.final
+            continue
         if kind == "silence":
             if c.gap >= silence:
                 return c.t + silence, not c.final
@@ -166,6 +178,9 @@ def report(results: list[FileResult], fallback: float = 1.5, file=sys.stdout):
     rows = [(f"Stille {s * 1000:.0f} ms", dict(kind="silence", silence=s)) for s in (0.3, 0.5, 0.7, 1.0)]
     for th in (0.5, 0.7, 0.9):
         rows.append((f"Smart Turn ≥{th}, sonst {fallback} s", dict(kind="smart", th=th, fallback=fallback)))
+    for d, i in ((0.8, 2.0), (0.6, 1.5)):
+        rows.append((f"adaptiv: Smart Turn fertig {d} s, sonst {i} s", dict(kind="adaptive", done=d, incomplete=i)))
+    rows.append(("Stille 1250 ms (HA relaxed)", dict(kind="silence", silence=1.25)))
     has_judge = any(not np.isnan(c.judge) for r in results for c in r.candidates)
     if has_judge:
         for th in (0.5, 0.8):
