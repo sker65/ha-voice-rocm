@@ -17,6 +17,8 @@ from wyoming.event import Event
 from wyoming.info import Describe, Info
 from wyoming.server import AsyncEventHandler
 
+from speculate import Registry, Speculator
+
 _LOGGER = logging.getLogger(__name__)
 
 # Die 30 Sprachen von Qwen3-ASR, wie "speech info qwen3-asr-1.7b" sie nennt
@@ -39,6 +41,9 @@ class SpeechCppAsrEventHandler(AsyncEventHandler):
         prompt: str,
         save_dir: str = "",
         save_max_bytes: int = 0,
+        vad_session=None,
+        registry: Optional[Registry] = None,
+        pause_ms: int = 200,
     ) -> None:
         super().__init__(reader, writer)
         self.wyoming_info = wyoming_info
@@ -49,6 +54,12 @@ class SpeechCppAsrEventHandler(AsyncEventHandler):
         self.prompt = prompt
         self.save_dir = save_dir
         self.save_max_bytes = save_max_bytes
+        # Spekulation nur mit Silero und nur für 16 kHz, 16 Bit, mono (das schickt HA)
+        self.vad_session = vad_session
+        self.registry = registry
+        self.pause_ms = pause_ms
+        self.spec: Optional[Speculator] = None
+        self.turn = None
 
         self.request_language: Optional[str] = None
         self.audio = bytearray()
@@ -69,6 +80,7 @@ class SpeechCppAsrEventHandler(AsyncEventHandler):
             start = AudioStart.from_event(event)
             self.rate, self.width, self.channels = start.rate, start.width, start.channels
             self.audio.clear()
+            self._start_speculation()
             return True
 
         if AudioChunk.is_type(event.type):
@@ -76,10 +88,32 @@ class SpeechCppAsrEventHandler(AsyncEventHandler):
             # Das Format des Chunks gilt; HA schickt 16 kHz, 16 Bit, mono
             self.rate, self.width, self.channels = chunk.rate, chunk.width, chunk.channels
             self.audio.extend(chunk.audio)
+            if self.spec is None and self.vad_session is not None and len(self.audio) == len(chunk.audio):
+                self._start_speculation()  # ohne AudioStart
+            if self.spec is not None:
+                if (self.rate, self.width, self.channels) == (16000, 2, 1):
+                    self.spec.feed(chunk.audio)
+                else:
+                    _LOGGER.warning("Keine Spekulation für %d Hz, %d Bit, %d ch", self.rate, self.width * 8, self.channels)
+                    self.spec.cancel()
+                    self.spec = None
             return True
 
         if AudioStop.is_type(event.type):
-            text = await self._transcribe()
+            stopped = time.monotonic()
+            text = None
+            if self.spec is not None:
+                text = await self.spec.result()
+            source = "speculative" if text is not None else "fresh"
+            if text is None:
+                text = await self._transcribe(bytes(self.audio))
+            waited = time.monotonic() - stopped
+            _LOGGER.info("Transkript %.3f s nach AudioStop (%s, %d Lesungen): %s", waited, source,
+                         self.turn.readings if self.turn else 0, text)
+            if self.turn is not None:
+                self.turn.ended, self.turn.transcript = time.time(), text
+                self.turn.source, self.turn.stop_to_text_s = source, waited
+            self.spec, self.turn = None, None
             if self.save_dir and self.audio:
                 self._save(text)
             await self.write_event(Transcript(text=text).event())
@@ -89,6 +123,19 @@ class SpeechCppAsrEventHandler(AsyncEventHandler):
             return False
 
         return True
+
+    def _start_speculation(self) -> None:
+        if self.spec is not None:
+            self.spec.cancel()
+        self.spec = None
+        if self.registry is not None:
+            self.turn = self.registry.new()
+        if self.vad_session is not None:
+            self.spec = Speculator(self.vad_session, self._transcribe, self.turn, pause_ms=self.pause_ms)
+
+    async def disconnect(self) -> None:
+        if self.spec is not None:
+            self.spec.cancel()
 
     def _language(self) -> str:
         """Erzwungene Sprache, sonst die der Anfrage (nur wenn erlaubt), sonst automatisch."""
@@ -100,13 +147,14 @@ class SpeechCppAsrEventHandler(AsyncEventHandler):
                 return language
         return "auto"
 
-    def _wav(self) -> bytes:
+    def _wav(self, audio: Optional[bytes] = None) -> bytes:
+        audio = bytes(self.audio) if audio is None else audio
         buffer = io.BytesIO()
         with wave.open(buffer, "wb") as wav:
             wav.setnchannels(self.channels)
             wav.setsampwidth(self.width)
             wav.setframerate(self.rate)
-            wav.writeframes(bytes(self.audio))
+            wav.writeframes(audio)
         return buffer.getvalue()
 
     def _save(self, text: str) -> None:
@@ -149,9 +197,9 @@ class SpeechCppAsrEventHandler(AsyncEventHandler):
         os.replace(tsv + ".tmp", tsv)
         _LOGGER.info("%d alte Aufnahmen gelöscht, %.1f MB übrig", len(gone), total / 1e6)
 
-    async def _transcribe(self) -> str:
+    async def _transcribe(self, audio: bytes) -> str:
         frame = self.width * self.channels
-        seconds = len(self.audio) / (self.rate * frame) if frame else 0.0
+        seconds = len(audio) / (self.rate * frame) if frame else 0.0
         if seconds == 0.0:
             _LOGGER.warning("Keine Audiodaten, leeres Transkript")
             return ""
@@ -166,7 +214,7 @@ class SpeechCppAsrEventHandler(AsyncEventHandler):
             response = await self.client.post(
                 self.endpoint,
                 data=data,
-                files={"file": ("utterance.wav", self._wav(), "audio/wav")},
+                files={"file": ("utterance.wav", self._wav(audio), "audio/wav")},
             )
         except httpx.HTTPError:
             _LOGGER.exception("speech.cpp nicht erreichbar")

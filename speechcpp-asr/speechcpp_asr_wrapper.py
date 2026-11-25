@@ -18,6 +18,7 @@ import httpx
 from wyoming.info import AsrModel, AsrProgram, Attribution, Info
 from wyoming.server import AsyncServer
 
+from speculate import Registry, load_silero, serve_side_channel
 from speechcpp_asr_handler import QWEN_ASR_LANGUAGES, SpeechCppAsrEventHandler
 
 _LOGGER = logging.getLogger(__name__)
@@ -59,6 +60,15 @@ async def main() -> None:
     # Obergrenze aller Aufnahmen; darüber fallen die ältesten weg (0 = keine Grenze)
     parser.add_argument("--save-max-mb", type=float, default=float(os.environ.get("ASR_SAVE_MAX_MB") or 200))
     parser.add_argument("--api-timeout", type=float, default=60.0)
+    # Spekulative Erkennung in der Stille (Silero VAD, ONNX); 0 = wie bisher erst bei AudioStop lesen
+    parser.add_argument("--speculate", action="store_true",
+                        default=os.environ.get("ASR_SPECULATE", "0") == "1")
+    parser.add_argument("--vad-model", default=os.environ.get("ASR_VAD_MODEL",
+                        os.path.join(os.path.dirname(os.path.abspath(__file__)), "silero_vad.onnx")))
+    parser.add_argument("--pause-ms", type=int, default=int(os.environ.get("ASR_PAUSE_MS") or 200))
+    # Side-Channel: Zustand der Turns als JSON (GET /api/now, /api/turns); leer = aus
+    parser.add_argument("--side-channel", default=os.environ.get("ASR_SIDE_CHANNEL", ""),
+                        help="host:port, z. B. 0.0.0.0:10312")
     parser.add_argument("--debug", action="store_true")
     args = parser.parse_args()
 
@@ -67,6 +77,11 @@ async def main() -> None:
         parser.error(f"--language {args.language!r} kennt Qwen3-ASR nicht: {', '.join(QWEN_ASR_LANGUAGES)}")
 
     client = httpx.AsyncClient(timeout=httpx.Timeout(args.api_timeout, connect=5.0))
+    vad_session = load_silero(args.vad_model) if args.speculate else None
+    registry = Registry() if (args.speculate or args.side_channel) else None
+    if args.side_channel:
+        host, _, port = args.side_channel.rpartition(":")
+        await serve_side_channel(registry, host or "0.0.0.0", int(port))
     handler = partial(
         SpeechCppAsrEventHandler,
         wyoming_info=build_info(args.model),
@@ -77,11 +92,15 @@ async def main() -> None:
         prompt=args.prompt,
         save_dir=args.save_dir,
         save_max_bytes=int(args.save_max_mb * 1e6),
+        vad_session=vad_session,
+        registry=registry,
+        pause_ms=args.pause_ms,
     )
     if args.save_dir:
         os.makedirs(args.save_dir, exist_ok=True)
         _LOGGER.warning("Speichert jede Äußerung als WAV in %s, höchstens %.0f MB", args.save_dir, args.save_max_mb)
     server = AsyncServer.from_uri(args.uri)
+    _LOGGER.info("Spekulation %s (Pause %d ms)", "an" if args.speculate else "aus", args.pause_ms)
     _LOGGER.info("Listening on %s, speech.cpp at %s, language %s%s", args.uri, args.api_url,
                  args.language or "auto", " (or the request's)" if args.use_request_language else "")
     await server.run(handler)
