@@ -1,0 +1,21 @@
+[project]
+name = "turnbench"
+version = "0.1.0"
+description = "Misst Endpointing, Turn-Erkennung und spekulative STT einer Sprach-Pipeline an echten Aufnahmen"
+requires-python = ">=3.12"
+dependencies = [
+  "numpy>=1.26",
+  "scipy>=1.13",
+  "onnxruntime>=1.19",
+  "transformers>=4.44",
+  "httpx>=0.27",
+  "websockets>=13",
+  "wyoming==1.11.0",
+]
+
+[project.scripts]
+turnbench = "turnbench.cli:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
