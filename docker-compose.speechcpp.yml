@@ -8,6 +8,7 @@
 # Log:    docker compose -f docker-compose.speechcpp.yml logs -f wyoming-speechcpp
 # HA:     Wyoming Protocol, IP des Minisforum, Port 10208
 # Stile:  speechcpp/styles.json (eingebunden, Neustart des Shims genügt)
+# Stimme: [voice:aiden] im Text wechselt die Stimme; erlaubt ist jede Stimme des Servers (/v1/models)
 #
 # Gemessen 2026-11-18 auf der 890M mit Vulkan: 1.7B spricht 1,4x schneller als
 # Echtzeit, erstes Audio nach ca. 50 ms, sobald das Modell warm ist.

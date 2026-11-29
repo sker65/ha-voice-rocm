@@ -9,7 +9,11 @@ Tags:
     [stil: leicht ironisch]     eine freie Instruktion ("style:" geht auch)
     [normal] oder [/ruhig]      zurück zum Grundstil (Stimmvariante oder Tageszeit)
     [ruhig][freundlich]         direkt aufeinanderfolgende Tags gelten zusammen
-Unbekannte Tags werden entfernt und nie vorgelesen.
+    [voice:aiden]               eine andere Stimme des Servers ab hier ("stimme:" geht auch)
+    [voice:normal] oder [/voice] zurück zur Stimme der Antwort
+Stimme und Stil sind unabhängig: [voice:aiden][ruhig] setzt beides. Beides gilt bis zum
+Ende der Antwort; die nächste Antwort beginnt mit ihrer eigenen Stimme und dem Grundstil.
+Unbekannte Tags und unbekannte Stimmen werden entfernt und nie vorgelesen.
 """
 
 from __future__ import annotations
@@ -29,6 +33,7 @@ QWEN_LANGUAGES = ["de", "en", "es", "fr", "it", "ja", "ko", "pt", "ru", "zh"]
 _TAG = re.compile(r"\[([^\[\]]{1,300})\]")
 _RESET = {"normal", "standard", "default", "neutral"}
 _FREE = {"stil", "style", "instruktion", "instruction"}
+_VOICE = {"voice", "stimme"}
 # Wörter vor einem Punkt, nach denen kein Satz endet
 _ABBREVIATIONS = {
     "z", "b", "bzw", "ca", "usw", "dr", "hr", "fr", "nr", "st", "inkl", "ggf",
@@ -57,6 +62,8 @@ class StyleConfig:
     timezone: str
     styles: dict
     schedule: List[ScheduleEntry] = field(default_factory=list)
+    # Voices a [voice:…] tag may name: every voice of the server, read at the start
+    tag_voices: List[str] = field(default_factory=list)
 
     @staticmethod
     def load(path: str) -> "StyleConfig":
@@ -108,13 +115,27 @@ class StyleConfig:
         return self.default_voice, None
 
 
-# A run of text with the instruction it is spoken with; None is the base style.
-Run = Tuple[Optional[str], str]
+def voice_key(name: str) -> str:
+    """A voice's name as the server has it: "Uncle Fu" is "uncle_fu"."""
+    return "_".join(normalize(name).replace("-", " ").split())
 
 
-def parse_tags(config: StyleConfig, text: str, current: Optional[str]) -> Tuple[List[Run], Optional[str]]:
-    """Splits text at its style tags. Returns the runs and the instruction in force after the text."""
+# A run of text with the voice and the instruction it is spoken with; None is the response's
+# voice and the base style.
+Run = Tuple[Optional[str], Optional[str], str]
+
+
+@dataclass
+class TagState:
+    """What the tags of a response set so far: the voice and the instruction; None is the base."""
+    voice: Optional[str] = None
+    instruction: Optional[str] = None
+
+
+def parse_tags(config: StyleConfig, text: str, state: TagState) -> Tuple[List[Run], TagState]:
+    """Splits text at its tags. Returns the runs and what is in force after the text."""
     runs: List[Run] = []
+    current, voice = state.instruction, state.voice
     pos = 0
     # Tags with only whitespace between them combine ("[ruhig][freundlich]"); a tag after text replaces
     combined: List[str] = []
@@ -122,12 +143,26 @@ def parse_tags(config: StyleConfig, text: str, current: Optional[str]) -> Tuple[
     for match in _TAG.finditer(text):
         before = text[pos:match.start()]
         if before.strip():
-            runs.append((current, before))
+            runs.append((voice, current, before))
             after_tag = False
         pos = match.end()
         body = match.group(1).strip()
         head, colon, rest = body.partition(":")
         key = normalize(body)
+        # A voice tag changes the voice only; tags of a style around it still combine
+        if key in ("/voice", "/stimme"):
+            voice = None
+            continue
+        if colon and normalize(head) in _VOICE:
+            name = voice_key(rest)
+            if name in _RESET:
+                voice = None
+            elif name in config.tag_voices:
+                voice = name
+            else:
+                _LOGGER.info("Dropping tag [%s]: the server has no voice %r (it has %s)",
+                             body, name, ", ".join(config.tag_voices))
+            continue
         if colon and normalize(head) in _FREE and rest.strip():
             instruction = rest.strip()
         elif key.startswith("/") or key in _RESET:
@@ -147,15 +182,15 @@ def parse_tags(config: StyleConfig, text: str, current: Optional[str]) -> Tuple[
         after_tag = True
     after = text[pos:]
     if after.strip():
-        runs.append((current, after))
+        runs.append((voice, current, after))
 
     merged: List[Run] = []
-    for instruction, part in runs:
-        if merged and merged[-1][0] == instruction:
-            merged[-1] = (instruction, merged[-1][1] + part)
+    for v, instruction, part in runs:
+        if merged and merged[-1][:2] == (v, instruction):
+            merged[-1] = (v, instruction, merged[-1][2] + part)
         else:
-            merged.append((instruction, part))
-    return [(i, " ".join(p.split())) for i, p in merged], current
+            merged.append((v, instruction, part))
+    return [(v, i, " ".join(p.split())) for v, i, p in merged], TagState(voice, current)
 
 
 def split_complete(buffer: str) -> Tuple[str, str]:

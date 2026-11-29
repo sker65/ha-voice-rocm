@@ -20,7 +20,7 @@ from wyoming.tts import (
     SynthesizeVoice,
 )
 
-from styles import QWEN_LANGUAGES, Run, StyleConfig, parse_tags, split_complete
+from styles import QWEN_LANGUAGES, Run, StyleConfig, TagState, parse_tags, split_complete
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -50,8 +50,8 @@ class SpeechCppEventHandler(AsyncEventHandler):
         self.speaker = config.default_voice
         self.language = config.language
         self.base_instruction = ""
-        # Instruction set by the last tag; None is the base style
-        self.current: Optional[str] = None
+        # Voice and instruction set by the tags so far; None is the response's voice and the base style
+        self.current = TagState()
 
     def _begin(self, voice: Optional[SynthesizeVoice]) -> None:
         """Fixes speaker, language and base style for one response."""
@@ -62,7 +62,7 @@ class SpeechCppEventHandler(AsyncEventHandler):
         if style is None:
             style = self.config.scheduled_style()
         self.base_instruction = self.config.instruction(style)
-        self.current = None
+        self.current = TagState()
         self.buffer = ""
 
     async def handle_event(self, event: Event) -> bool:
@@ -117,17 +117,18 @@ class SpeechCppEventHandler(AsyncEventHandler):
             await self.write_event(AudioStop().event())
 
     async def _speak_runs(self, runs: List[Run]) -> None:
-        for instruction, text in runs:
+        for voice, instruction, text in runs:
             instruction = self.base_instruction if instruction is None else instruction
+            voice = voice or self.speaker
             payload = {
                 "input": text,
-                "voice": self.speaker,
+                "voice": voice,
                 "language": self.language,
                 "response_format": "pcm",
             }
             if instruction:
                 payload["instructions"] = instruction
-            _LOGGER.info("[%s | %s] %s", self.speaker, instruction or "-", text)
+            _LOGGER.info("[%s | %s] %s", voice, instruction or "-", text)
 
             started = time.monotonic()
             first: Optional[float] = None
